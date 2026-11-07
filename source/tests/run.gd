@@ -21,7 +21,6 @@ func finish_dialogue() -> void:
 
 func run() -> void:
 	game = load("res://main.tscn").instantiate()
-	game.saving_enabled = false
 	game.muted = true
 	root.add_child(game)
 	game.set_process(false)
@@ -144,7 +143,7 @@ func run() -> void:
 		game.hit_boss(10000)
 		check(game.state == "dialogue" and game.letter_pos == Vector2.ZERO, "Boss %d speaks without dropping the final letter" % (index + 1))
 		if index == game.COW_BOSS:
-			check(game.speaker == "1006" and "David" in game.dialogue[0], "Cow 1006 gives a spoken clue about David")
+			check(game.speaker == "1006" and "特工" in " ".join(game.dialogue), "Cow 1006 uses the edited agent dialogue")
 		finish_dialogue()
 		check(game.state == "route" and game.boss_index == index, "Victory %d leads to a walkable connecting scene" % (index + 1))
 		game.interact()
@@ -153,6 +152,9 @@ func run() -> void:
 		game.interact()
 		finish_dialogue()
 	check(game.boss_index == game.FINAL_BOSS and game.state == "fight", "David is the fourth and final boss after following 1006's warehouse clue")
+	game.hit_boss(10000)
+	game.update_david_finisher(game.DAVID_FINISHER_DURATION)
+	game.choose_death_option(0)
 	game.hit_boss(10000)
 	check(game.state == "dialogue" and game.dialogue_next == "letter_pickup", "David explains the blank letter before the player collects it")
 	finish_dialogue()
@@ -236,16 +238,24 @@ func run() -> void:
 	test_radio_bridge()
 	await process_frame
 	test_story_polish()
+	test_birthday_letter()
 	await process_frame
 	test_expansion()
 	await process_frame
-	test_practice_and_save()
+	test_david_finisher()
 	await process_frame
 	# Exercise full combat loops at 60 Hz using ordinary attack and dash actions.
 	for index in range(game.Story.BOSSES.size()):
 		game.start_boss(index, false)
 		var elapsed = 0.0
-		while game.state == "fight" and elapsed < 65:
+		while game.state in ["fight", "david_finisher", "dead"] and elapsed < 65:
+			if game.state == "david_finisher":
+				game.update_david_finisher(game.DAVID_FINISHER_DURATION)
+				continue
+			if game.state == "dead":
+				if index != game.FINAL_BOSS: break
+				game.choose_death_option(0)
+				continue
 			var destination: Vector2 = game.boss
 			if index == 1 and ((game.player.x < 192 and game.boss.x >= 192) or (game.player.x >= 288 and game.boss.x < 288) or game.WHALE_LAVA.has_point(game.player)):
 				# Cross on the radio bridge before pursuing a whale on the other bank.
@@ -444,6 +454,15 @@ func test_story_polish() -> void:
 	finish_dialogue()
 
 func test_radio_bridge() -> void:
+	game.start_boss(1)
+	game.player = Vector2(185, 160)
+	Input.action_press("right")
+	game.update_player(0.2)
+	check(game.player.x == 185 and game.player_hp == 100, "Exploring the shore prevents walking into exposed lava before the whale fight")
+	game.player = Vector2(181, 190)
+	for i in range(8): game.update_player(0.2)
+	Input.action_release("right")
+	check(game.player.x > game.WHALE_LAVA.end.x and game.player_hp == 100, "The radio bridge is already usable during shore exploration")
 	game.start_boss(1, false)
 	game.player = Vector2(240, 160)
 	game.state = "beach"
@@ -503,6 +522,8 @@ func test_death_choices() -> void:
 	click.position = game.DEATH_BUTTONS[0].get_center()
 	game._input(click)
 	check(game.state == "fight" and game.player_hp == 100 and game.boss_hp == game.boss_max_hp, "Yes revives the player and restarts the current boss without a story replay")
+	check(game.gaoshen_invincible and not game.hurt_player(10000), "Gaoshen revival immediately prevents all normal damage")
+	game.start_boss(0, false)
 	game.hurt_player(100)
 	var key = InputEventKey.new()
 	key.physical_keycode = KEY_DOWN
@@ -527,13 +548,7 @@ func test_death_choices() -> void:
 	game.try_heal()
 	check(game.player_hp == 150 and game.heal_charges == 0, "Supplies respect the upgraded maximum health")
 	game.invulnerable = 0
-	game.hurt_player(150)
-	game.choose_death_option(0)
-	check(game.player_hp == 150 and game.boosted_boss == game.boss_index, "The current chapter's upgrade survives ordinary death and revival")
-	game.hurt_player(150)
-	game.choose_death_option(2)
-	game.update_upgrade(game.UPGRADE_DURATION)
-	check(game.player_max_hp == 150, "Repeated upgrade requests replay the animation without stacking health bonuses")
+	check(game.gaoshen_invincible and not game.hurt_player(150) and game.player_hp == 150, "The upgrade also grants persistent invincibility")
 	game.start_boss(1)
 	check(game.player_max_hp == 100 and game.boosted_boss == -1 and game.state == "beach", "Moving to another chapter clears Gaoshen's temporary upgrade")
 	game.choose_death_option(2)
@@ -548,21 +563,6 @@ func press_key(code: int) -> void:
 	game._input(event)
 
 func test_expansion() -> void:
-	game.practice_mode = false
-	game.difficulty = 0
-	game.start_boss(0)
-	finish_dialogue()
-	game.hurt_player(20)
-	check(game.player_hp == 88 and game.boss_max_hp == 136 and game.heal_charges == 2, "Relaxed difficulty reduces damage and boss health and supplies a second heal")
-	game.boss_timer = 0
-	game.update_boss(0)
-	check(game.boss_timer > 0.78, "Relaxed difficulty gives longer attack warnings")
-	game.difficulty = 2
-	game.start_boss(0)
-	finish_dialogue()
-	game.hurt_player(20)
-	check(game.player_hp == 75 and game.boss_max_hp == 200 and game.heal_charges == 1, "Challenge difficulty changes actual combat values")
-	game.difficulty = 1
 	game.start_boss(0)
 	finish_dialogue()
 	check(not game.try_mechanism() and not game.mechanism_used, "Arena controls require the player to approach them")
@@ -597,6 +597,7 @@ func test_expansion() -> void:
 	check(game.boss_hp == health - 18 and game.projectiles.is_empty(), "A reflected projectile damages David and is consumed")
 	game.projectiles.append({"p": game.boss, "v": Vector2.ZERO, "life": 1.0, "friendly": true})
 	game.boss_hp = 1
+	game.david_finisher_used = true
 	game.update_attacks(0)
 	check(game.state == "dialogue" and game.projectiles.is_empty(), "A reflected finishing blow safely exits the hazard loop")
 	game.start_boss(1, false)
@@ -662,56 +663,102 @@ func test_expansion() -> void:
 	check(game.active_perk == -1 and game.pending_perk == -1, "Starting a new story clears temporary support builds")
 	finish_dialogue()
 
-func test_practice_and_save() -> void:
-	game.checkpoint = 2
-	game.checkpoint_perk = 1
-	var cleared: int = game.cleared_bosses
-	game.best_times.fill(0.0)
-	game.open_practice()
-	press_key(KEY_DOWN)
-	check(game.practice_selection == 2, "Vertical practice selection moves to the matching grid column")
-	game.practice_selection = 0
-	press_key(KEY_ENTER)
-	check(game.practice_mode and game.state == "fight" and game.checkpoint == 2 and game.checkpoint_perk == 1, "Practice starts without overwriting the story checkpoint or its equipment")
-	game.fight_elapsed = 12.3
-	game.hit_boss(10000)
-	check(game.state == "practice_result" and game.new_record and is_equal_approx(game.best_times[4], 12.3), "A practice victory records its time under the selected difficulty")
-	check(game.checkpoint == 2 and game.cleared_bosses == cleared, "A practice victory leaves story progression unchanged")
-	press_key(KEY_R)
-	game.fight_elapsed = 20
-	game.hit_boss(10000)
-	check(not game.new_record and is_equal_approx(game.best_times[4], 12.3), "A slower practice clear cannot replace a better record")
-	press_key(KEY_R)
-	game.boosted_boss = game.boss_index
-	game.fight_elapsed = 5
-	game.hit_boss(10000)
-	check(not game.new_record and is_equal_approx(game.best_times[4], 12.3), "An upgraded practice clear cannot overwrite an ordinary record")
-	game.difficulty = 0
-	game.start_practice(0)
-	game.fight_elapsed = 10
-	game.hit_boss(10000)
-	check(game.best_times[0] == 10 and is_equal_approx(game.best_times[4], 12.3), "Different difficulties keep separate best times")
-	press_key(KEY_ESCAPE)
-	game._process(0)
-	game.difficulty = 1
-	game.begin_story(true)
-	check(not game.practice_mode and game.boss_index == 2 and game.active_perk == 1, "Returning from practice resumes the saved story chapter and its support")
-	var original_path: String = game.save_path
-	game.save_path = "/tmp/david-die-test-%d.cfg" % OS.get_process_id()
-	game.saving_enabled = true
-	game.checkpoint = 2
-	game.active_perk = 1
-	game.difficulty = 2
-	game.save_checkpoint()
-	game.checkpoint = 0
-	game.checkpoint_perk = -1
-	game.difficulty = 0
-	game.best_times.fill(0.0)
-	game.load_checkpoint()
-	check(game.checkpoint == 2 and game.checkpoint_perk == 1 and game.difficulty == 2 and is_equal_approx(game.best_times[4], 12.3), "Saving and reloading restores the story, difficulty, support and practice records")
-	DirAccess.remove_absolute(game.save_path)
-	game.saving_enabled = false
-	game.save_path = original_path
-	game.difficulty = 1
+
+func test_david_finisher() -> void:
+	game.state = "title"
+	for key in [KEY_R, KEY_LEFT, KEY_RIGHT, KEY_E]: press_key(key)
+	check(game.state == "title", "Removed title shortcuts cannot open practice, resume or difficulty menus")
 	game.begin_story()
+	check(game.boss_index == 0 and game.state == "dialogue" and game.boss_max_hp == game.Story.BOSSES[0].hp, "Start always begins chapter one with one fixed difficulty")
+	game.start_boss(game.FINAL_BOSS, false)
+	game.boss_hp = game.boss_max_hp * 0.5 + 1
+	game.invulnerable = 5
+	game.dash_time = 1
+	game.player = Vector2(40, 220)
+	game.projectiles.append({"p": game.player, "v": Vector2.ZERO, "life": 2.0})
+	game.hit_boss(10000)
+	check(game.state == "david_finisher" and game.david_finisher_used and game.boss_hp == game.boss_max_hp * 0.5, "Even an oversized hit triggers David's once-only ultimate exactly at half health")
+	check(game.projectiles.is_empty() and game.dash_time == 0, "The ultimate clears hazards and interrupts dash movement")
+	var position: Vector2 = game.player
+	var hp: float = game.boss_hp
+	Input.action_press("right")
+	game._process(0.6)
+	Input.action_release("right")
+	check(game.player == position and game.player_hp == 100 and game.state == "david_finisher", "The cinematic freezes movement and gives the attack a visible lead-in")
+	check(not game.try_attack() and not game.hit_boss(10000) and game.boss_hp == hp, "Attacks cannot cancel the unavoidable ultimate")
+	game.update_david_finisher(game.DAVID_FINISHER_DURATION)
+	check(game.state == "dead" and game.player_hp == 0 and game.invulnerable == 0, "David's ultimate knocks Lingzhi down despite temporary immunity and distance")
+	var deaths: int = game.death_count
+	game.update_david_finisher(10)
+	check(game.death_count == deaths, "Completing the cinematic repeatedly cannot count another death")
+	game.choose_death_option(1)
+	check(game.state == "dead", "Choosing No still waits at the death screen")
+	game.choose_death_option(0)
+	check(game.state == "fight" and game.gaoshen_invincible and game.david_finisher_used and game.boss_hp == hp, "Yes resumes the half-health David fight with invincibility and no repeated ultimate")
+	game.invulnerable = 0
+	game.projectiles.append({"p": game.player, "v": Vector2.ZERO, "life": 2.0})
+	game.waves.append({"p": game.player - Vector2(20, 0), "radius": 20.0, "hit": false})
+	game.update_attacks(0)
+	check(game.player_hp == game.player_max_hp and not game.hurt_player(100000), "Bullets, shockwaves and direct hits cannot hurt the revived player")
+	game.player = game.boss - Vector2(25, 0)
+	game.try_attack()
+	check(game.boss_hp == 0 and game.state == "dialogue" and game.dialogue_next == "letter_pickup", "One ordinary close-range hit finishes David after revival and continues to the letter")
+	game.start_boss(game.FINAL_BOSS, false)
+	game.hit_boss(game.boss_max_hp)
+	game.update_david_finisher(game.DAVID_FINISHER_DURATION)
+	game.choose_death_option(2)
+	check(game.state == "upgrading", "The alternative upgrade choice still plays its animation")
+	game.update_upgrade(game.UPGRADE_DURATION)
+	check(game.gaoshen_invincible and game.david_finisher_used and game.player_hp == 150 and game.boss_hp == game.boss_max_hp * 0.5, "Upgrade revival also preserves David's half health and grants invincibility")
+	game.start_boss(game.FINAL_BOSS)
+	finish_dialogue()
+	game.hurt_player(100)
+	game.choose_death_option(0)
+	game.hit_boss(10000)
+	game.update_david_finisher(game.DAVID_FINISHER_DURATION)
+	check(game.state == "fight" and game.player_hp == 100 and game.gaoshen_invincible, "An earlier Gaoshen revival remains invincible even when David later uses his ultimate")
+	game.start_boss(0)
+	check(not game.gaoshen_invincible and not game.david_finisher_used, "A new chapter resets the final fight's scripted state")
+	finish_dialogue()
+
+func test_birthday_letter() -> void:
+	check(game.Story.LETTER.begins_with("亲爱的灵芝：") and game.Story.LETTER.ends_with("11月1日"), "The new letter retains its salutation and dated signature")
+	check("80多天" in game.Story.LETTER and "我总是祝福着你。" in game.Story.LETTER and "比明天少一点" in game.Story.LETTER, "The handwritten letter includes its opening, love paragraph and final blessing")
+	check(game.letter_pages.size() > 1 and "".join(game.letter_pages).replace("\n", "") == game.Story.LETTER.replace("\n", ""), "Pagination retains every character of the complete letter in order")
+	var fits = true
+	for page in game.letter_pages:
+		var lines = page.split("\n")
+		fits = fits and lines.size() <= 13
+		for line in lines:
+			fits = fits and game.font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x <= 748
+			if not line.is_empty(): fits = fits and line[0] not in "，。！？；：、）】》”’"
+	check(fits, "Every letter page stays within the measured width and thirteen-line reading area")
+	game.setup_preview("birthday_reveal")
+	game.letter_page = 0
+	game.birthday_time = 0
+	press_key(KEY_RIGHT)
+	check(game.letter_page == 0, "The first reveal cannot be skipped before its transition completes")
+	game.birthday_time = 3.2
+	press_key(KEY_LEFT)
+	check(game.letter_page == 0, "Back on the first page cannot wrap around or close the letter")
+	press_key(KEY_RIGHT)
+	check(game.letter_page == 1 and game.state == "birthday_reveal", "Right advances the long letter without closing it")
+	press_key(KEY_LEFT)
+	check(game.letter_page == 0, "Left allows rereading the preceding page")
+	var click = InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	click.position = game.LETTER_NEXT.get_center()
+	game._input(click)
+	check(game.letter_page == 1, "The next-page control also accepts mouse clicks")
+	while game.letter_page < game.letter_pages.size() - 1: game.turn_letter_page(1)
+	check(game.state == "birthday_reveal", "Reaching the final page waits for the reader to finish")
+	game.turn_letter_page(1)
+	check(game.state == "birthday" and game.has_parcel and game.birthday_revealed, "Closing the last page returns to the birthday room with the parcel available")
+	game.player = game.LETTER_TABLE
+	game.interact()
+	check(game.state == "birthday_reveal" and game.letter_page == 0, "Returning to the letter table reopens the complete letter from the first page")
+	game.letter_page = 1
+	game.begin_story()
+	check(game.letter_page == 0, "Starting a new story clears the old letter reading position")
 	finish_dialogue()

@@ -94,7 +94,7 @@ func _draw() -> void:
 		draw_arc(wave.p, maxf(1, wave.radius - 4), 0, TAU, 52, Color("703b69"), 1)
 	for packet in game.red_packets:
 		draw_red_packet(packet)
-	if scene in ["fight", "dead", "letter_pickup", "letter", "aftermath", "dialogue"] and game.dialogue_next != "hospital":
+	if scene in ["fight", "dead", "david_finisher", "letter_pickup", "letter", "aftermath", "dialogue"] and game.dialogue_next != "hospital":
 		if game.boss_hp > 0:
 			draw_tell()
 			if game.boss_index == game.COW_BOSS and game.boss_phase == "charge":
@@ -118,9 +118,11 @@ func _draw() -> void:
 			draw_actor(game.player, "player", "e5c365", game.move_dir.length() > 0, game.hurt_flash > 0, game.facing.x < 0)
 	if scene in ["beach", "fishing", "reeling", "fished"]:
 		draw_fishing(scene)
+	if scene == "fight" and game.gaoshen_invincible:
+		draw_arc(game.player - Vector2(0, 10), 24 + sin(game.clock * 5) * 2, 0, TAU, 40, Color("93e8dc"), 2)
+		draw_arc(game.player - Vector2(0, 10), 29, game.clock * 2, game.clock * 2 + PI, 24, GOLD, 1)
 	if scene == "fight" and game.reflect_time > 0:
 		draw_arc(game.player - Vector2(0, 10), 27, -PI * 0.8, PI * 0.8, 32, Color("93e8dc"), 2)
-		label("退件 %.1f" % game.reflect_time, game.player.x - 16, game.player.y - 43, 7, Color("b5f3e6"))
 	if game.slash_time > 0 and scene == "fight":
 		var angle = game.facing.angle()
 		var center = game.player - Vector2(0, 10)
@@ -138,10 +140,12 @@ func _draw() -> void:
 			draw_arc(particle.p, (0.26 - particle.life) * 200, 0, TAU, 24, particle.color, 3)
 		else:
 			rect(particle.p.x, particle.p.y, 2, 2, particle.color)
+	if scene in ["birthday_reveal", "birthday"] and game.birthday_revealed and game.has_parcel and not game.parcel_opened:
+		draw_parcel_arrow()
 	if scene == "route":
-		prompt(game.ROUTE_EXIT, "E 进入档案室" if game.boss_index == 1 else "E 进入 04 号仓库")
+		prompt(game.ROUTE_EXIT, "E 进入")
 		if not game.sidequest_done and game.player.distance_to(game.SUPPORT_SPOT) < 42:
-			prompt(game.SUPPORT_SPOT, "E 调频求支援" if game.boss_index == 1 else "E 查收支援箱")
+			prompt(game.SUPPORT_SPOT, "E 调频" if game.boss_index == 1 else "E 查看")
 	if scene == "fight" and not game.mechanism_used and game.player.distance_to(game.Story.MECHANISMS[game.boss_index].pos) < 42:
 		prompt(game.Story.MECHANISMS[game.boss_index].pos, "E " + game.Story.MECHANISMS[game.boss_index].name)
 	if scene == "birthday" and not game.parcel_opened:
@@ -151,7 +155,7 @@ func _draw() -> void:
 	if scene == "aftermath":
 		prompt(game.DARK_DOOR, "E 进入暗室")
 	if scene == "darkroom":
-		prompt(game.LETTER_TABLE if game.has_special_light else game.LIGHT_STAND, "E 放下信" if game.has_special_light else "E 拿起特殊光源")
+		prompt(game.LETTER_TABLE if game.has_special_light else game.LIGHT_STAND, "E 放下信" if game.has_special_light else "E 拿灯")
 	if scene == "street" and game.pad_dropped and not game.pad_fixed:
 		draw_pad_drop()
 	if scene == "hospital":
@@ -196,9 +200,7 @@ func draw_ellipse_shadow(pos: Vector2, width: float) -> void:
 func draw_arena() -> void:
 	if game.boss_index == 1:
 		draw_beach()
-		var scene = game.previous_state if game.state == "paused" else game.state
-		if scene not in ["beach", "fishing", "reeling", "fished"]:
-			draw_radio_bridge()
+		draw_radio_bridge()
 		return
 	var palettes = [
 		["211f27", "302c32", "3b3034", "876349"],
@@ -235,7 +237,6 @@ func draw_arena() -> void:
 		label("暗室", 416, 69, 7, Color("b3a0c1"))
 	wall_lamp(52, 65, Color(pal[3]))
 	wall_lamp(429, 65, Color(pal[3]))
-	label(game.Story.BOSSES[game.boss_index].place, 27, 250, 7, Color("5d646d"))
 
 func wall_lamp(x: float, y: float, color: Color) -> void:
 	rect(x - 8, y - 9, 17, 23, Color(color, 0.07))
@@ -262,7 +263,6 @@ func draw_mechanism() -> void:
 			rect(p.x - 4, p.y - 17, 8, 2, GOLD)
 		else:
 			draw_line(p + Vector2(-6, -21), p + Vector2(6, -13), Color("f4fff5"), 2)
-	label("已用" if game.mechanism_used else "E 机关", p.x - 12, p.y + 10, 6, color)
 
 func draw_cinema() -> void:
 	rect(176, 43, 132, 53, Color("131a23"))
@@ -325,18 +325,16 @@ func draw_beach() -> void:
 	rect(35, 169, 6, 12, Color("71957a"))
 	rect(411, 205, 19, 4, Color("a38e70"))
 	rect(415, 201, 12, 4, Color("b7a284"))
-	label("海边 / THE QUIET SHORE", 27, 250, 7, Color("6a8c94"))
 	var scene = game.previous_state if game.state == "paused" else game.state
 	if scene in ["beach", "fishing", "fished"]:
 		var spot = game.FISHING_SPOT
 		draw_arc(spot, 12, 0, TAU, 16, Color("f6e5ae"), 1)
-		label("钓鱼点", spot.x - 11, spot.y + 20, 6, Color("786f59"))
 		if not game.has_fishing_rod:
 			var rod = game.FISHING_ROD
 			draw_line(rod + Vector2(-10, 4), rod + Vector2(12, -18), Color("77563e"), 2)
 			draw_line(rod + Vector2(12, -18), rod + Vector2(18, -2), Color("fff2d0"), 1)
 			rect(rod.x - 4, rod.y - 4, 4, 4, GOLD)
-			prompt(rod, "E 拿起鱼竿")
+			prompt(rod, "E 鱼竿")
 		elif scene == "beach":
 			prompt(spot, "E 抛竿")
 
@@ -362,7 +360,7 @@ func draw_radio_bridge() -> void:
 	for row in range(2):
 		for column in range(4):
 			draw_radio(bridge.position + Vector2(column * 28, row * 18), (column + row) % 2 == 0)
-	label("FM 100.6 / 收音机桥", 305, 222, 7, Color("775944"))
+	label("FM 100.6", 305, 222, 7, Color("775944"))
 
 func draw_radio(pos: Vector2, mint: bool) -> void:
 	var casing = Color("9ac8bd") if mint else Color("e5bc85")
@@ -407,12 +405,11 @@ func draw_fishing(scene: String) -> void:
 		hook = Vector2(292, 115).lerp(game.boss - Vector2(0, 17), progress)
 		hook.y -= sin(progress * PI) * 42
 		draw_whale(hook + Vector2(0, 17))
-		label("DeepSeek !?", hook.x - 22, hook.y - 17, 7, Color("334b92"))
 	else:
 		draw_arc(hook + Vector2(0, 3), 10 + sin(game.clock * 5) * 3, 0, TAU, 20, Color("e1f0d5"), 1)
 		rect(hook.x - 2, hook.y - 5, 4, 5, RED if game.fishing_time >= 1.8 else Color("faf3da"))
 		if game.fishing_time >= 1.8:
-			prompt(game.player + Vector2(0, -9), "咬钩了！E 收竿")
+			prompt(game.player + Vector2(0, -9), "E 收竿")
 	draw_line(tip, hook, Color("fff4d7"), 1)
 
 func draw_route() -> void:
@@ -441,16 +438,14 @@ func draw_route() -> void:
 	rect(433, 123, 3, 6, GOLD)
 	label("1006" if pier else "04", 403, 105, 12, GOLD)
 	label("货运档案室" if pier else "DAVID", 394, 67, 8, Color("c8b886"))
-	label("通行牌：1006 / 沿栈道进入档案室" if pier else "货单：高申的快递 / 04 号仓库 →", 38, 218, 8, Color("ddd0a8"))
-	label("海边 → 旧码头" if pier else "档案室 → 仓库走廊", 27, 250, 7, Color("7c9b99"))
 	var support: Vector2 = game.SUPPORT_SPOT
 	rect(support.x - 23, support.y - 6, 46, 7, Color("51666a"))
 	if pier:
 		draw_radio(support - Vector2(14, 25), true)
 	else:
 		draw_parcel(support - Vector2(0, 7), false, "支援")
-	if game.sidequest_done or game.player.distance_to(support) >= 42:
-		label("支援已领取" if game.sidequest_done else ("FM 100.6 / 高申在线" if pier else "可选任务 / 查收支援"), support.x - 36, support.y - 34, 7, Color("d1efcd"))
+	if pier and not game.sidequest_done and game.player.distance_to(support) >= 42:
+		label("FM 100.6", support.x - 16, support.y - 34, 7, Color("d1efcd"))
 
 func draw_parcel(pos: Vector2, opened = false, recipient = "高申") -> void:
 	rect(pos.x - 12, pos.y - 15, 25, 17, Color("b79471"))
@@ -590,6 +585,15 @@ func draw_birthday_room() -> void:
 		var y = 54 + fposmod(i * 27.3 + game.clock * 19, 169)
 		rect(x, y, 2, 3 if i % 2 else 2, palette[i % palette.size()].darkened(0.05))
 
+func draw_parcel_arrow() -> void:
+	var tip: Vector2 = game.BIRTHDAY_PARCEL + Vector2(15 + sin(game.clock * 4) * 2, -7)
+	for outline in [true, false]:
+		var color = Color("fffdf8") if outline else Color("d85d94")
+		var width = 5 if outline else 2
+		draw_line(tip + Vector2(27, 0), tip, color, width)
+		draw_line(tip + Vector2(10, -6), tip, color, width)
+		draw_line(tip + Vector2(10, 6), tip, color, width)
+
 func balloon(pos: Vector2, radius: int, color: Color) -> void:
 	rect(pos.x - radius + 2, pos.y - radius, radius * 2 - 4, radius * 2, color.darkened(0.08))
 	rect(pos.x - radius, pos.y - radius + 3, radius * 2, radius * 2 - 6, color.darkened(0.08))
@@ -641,7 +645,6 @@ func draw_street() -> void:
 		rect(x - 13, 90, 29, 8, Color(0.85, 0.71, 0.41, 0.08))
 	label("医院 →", 340, 206, 10, Color("88b7ae"))
 	prompt(Vector2(424, 114), "E 进入")
-	label("放映室 → 医院 → 海边旧码头", 27, 250, 7, Color("5d727f"))
 
 func draw_hospital() -> void:
 	rect(0, 0, 480, 270, Color("101c27"))
@@ -687,7 +690,6 @@ func draw_hospital() -> void:
 	rect(418, 185, 30, 44, Color("254d54"))
 	label("EXIT", 422, 199, 7, Color("b8d1bc"))
 	rect(441, 204, 3, 3, GOLD)
-	label("检查结束后，从右下方出口离开。", 27, 250, 7, Color("6d888d"))
 
 func draw_tell() -> void:
 	if game.boss_index == 1 and game.boss_phase in ["windup", "airborne"]:
@@ -746,10 +748,10 @@ func draw_letter_drop() -> void:
 	draw_line(p - Vector2(7, 4), p + Vector2(0, 1), Color("aa8b68"), 1)
 	draw_line(p + Vector2(7, -4), p + Vector2(0, 1), Color("aa8b68"), 1)
 	draw_parcel(game.letter_pos + Vector2(20, 4))
-	prompt(game.letter_pos, "E 取回快递和信")
+	prompt(game.letter_pos, "E 拾取")
 
 func prompt(pos: Vector2, message: String) -> void:
-	if game.player.distance_to(pos) > 45: return
+	if game.state in ["dialogue", "paused", "dead", "upgrading"] or game.journal_open or game.player.distance_to(pos) > 30: return
 	var width = game.font.get_string_size(message, HORIZONTAL_ALIGNMENT_LEFT, -1, 7).x + 10
 	rect(pos.x - width / 2, pos.y - 43, width, 13, Color("101c29"))
 	label(message, pos.x - width / 2 + 5, pos.y - 34, 7, GOLD)
@@ -772,7 +774,6 @@ func draw_title() -> void:
 	draw_actor_portrait()
 	draw_set_transform(Vector2.ZERO)
 	rect(318, 193, 113, 2, Color("bd4f55"))
-	label("01 — 04", 350, 240, 8, Color("667984"))
 
 func draw_actor_portrait() -> void:
 	var colors = {"h": Color("24222d"), "s": Color("d5a58b"), "g": Color("7cc5c5"), "r": RED, "y": GOLD, "k": Color("262b37")}
